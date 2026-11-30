@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>后台终端</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/xterm.js"></script>
+  <script defer src="/fit.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <header class="brand">
+      <span class="brand-icon" aria-hidden="true">&gt;_</span>
+      <div>
+        <h1>后台终端</h1>
+        <p id="connection" role="status">正在连接</p>
+      </div>
+    </header>
+
+    <form id="new-session">
+      <label for="directory">工作目录</label>
+      <input id="directory" name="cwd" type="text" placeholder="留空使用用户目录" spellcheck="false" autocomplete="off">
+      <label for="shell">终端类型</label>
+      <select id="shell" name="shell">
+        <option value="powershell">Windows PowerShell</option>
+        <option value="cmd">命令提示符（CMD）</option>
+      </select>
+      <button id="create" class="primary" type="submit" disabled>新建会话</button>
+    </form>
+
+    <section class="sessions" aria-labelledby="sessions-title">
+      <h2 id="sessions-title">会话</h2>
+      <ul id="session-list"></ul>
+    </section>
+  </aside>
+
+  <main class="workspace">
+    <header class="terminal-bar" id="terminal-bar" hidden>
+      <div class="terminal-info">
+        <h2 id="session-title"></h2>
+        <p id="session-path"></p>
+      </div>
+      <span class="status" id="session-status"></span>
+      <button id="stop" class="action" type="button" hidden>结束会话</button>
+      <button id="remove" class="action" type="button" hidden>移除</button>
+    </header>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <div class="terminal-panel">
+      <div id="terminal" aria-label="终端" hidden></div>
+      <div class="empty" id="empty">
+        <span class="empty-icon" aria-hidden="true">&gt;_</span>
+        <h2>打开一个终端会话</h2>
+        <p>指定工作目录后新建会话，在终端里输入命令。</p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

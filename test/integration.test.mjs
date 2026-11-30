@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,8 +58,16 @@ test('the detached Windows terminal keeps running and accepts input after reconn
   const directory = mkdtempSync(join(tmpdir(), '后台 terminal test '));
   const connectionFile = join(directory, 'connection.json');
   const logFile = join(directory, 'service.log');
+  const settingsDir = join(directory, 'Microsoft', 'Windows Terminal');
+  const terminalSettings = join(settingsDir, 'settings.json');
+  const historySize = 37;
   const port = await unusedPort();
-  const env = { ...process.env, BACKGROUND_TERMINAL_HOME: directory, BACKGROUND_TERMINAL_PORT: String(port) };
+  const env = {
+    ...process.env,
+    BACKGROUND_TERMINAL_HOME: directory,
+    BACKGROUND_TERMINAL_PORT: String(port),
+    LOCALAPPDATA: directory,
+  };
   let pid;
   let first;
   let second;
@@ -79,8 +87,21 @@ test('the detached Windows terminal keeps running and accepts input after reconn
         }
       }
     }
+    unlinkSync(terminalSettings);
+    rmdirSync(settingsDir);
+    rmdirSync(join(directory, 'Microsoft'));
     rmdirSync(directory);
   });
+  mkdirSync(settingsDir, { recursive: true });
+  writeFileSync(terminalSettings, [
+    '\uFEFF{',
+    '  // CMD overrides the shared default.',
+    '  "profiles": {',
+    '    "defaults": { "historySize": 50 },',
+    '    "list": [{ "guid": "{0CAA0DAD-35BE-5F56-A8FF-AFCEEEAA6101}", "historySize": ' + historySize + ' }],',
+    '  },',
+    '}',
+  ].join('\n'));
   const launcher = join(project, 'launch.mjs');
   const { stdout } = await exec(process.execPath, [launcher, '--url'], { env, windowsHide: true });
   const { origin, token, pid: servicePid } = JSON.parse(readFileSync(connectionFile, 'utf8'));
@@ -116,6 +137,7 @@ test('the detached Windows terminal keeps running and accepts input after reconn
   second = await connect(origin, token);
   second.send('attach', { id });
   const snapshot = await waitFor(() => second.messages.find(({ type }) => type === 'snapshot'), 'reconnected snapshot');
+  assert.equal(snapshot.scrollback, historySize);
   assert.match(snapshot.data, /BACKGROUND_TICK/);
 
   second.send('input', { id, data: 'still-here\r' });

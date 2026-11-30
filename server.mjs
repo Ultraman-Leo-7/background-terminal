@@ -9,14 +9,13 @@ import serializer from '@xterm/addon-serialize';
 import pty from 'node-pty';
 import { WebSocket, WebSocketServer } from 'ws';
 import { dataDir, host, port, protocol, stateFile } from './settings.mjs';
+import { windowsTerminalScrollback } from './windows-terminal-settings.mjs';
 
 const require = createRequire(import.meta.url);
 const { Terminal } = headless;
 const { SerializeAddon } = serializer;
 const token = randomBytes(32).toString('hex');
 const sessions = new Map();
-const scrollback = 5000;
-const maxSessions = 16;
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
 const shells = {
   powershell: {
@@ -70,7 +69,6 @@ function terminalSize({ cols, rows }) {
 }
 
 function startSession(message) {
-  if (sessions.size >= maxSessions) throw new Error('会话已满，请移除已结束的会话。');
   if (!Object.hasOwn(shells, message.shell)) throw new Error('请选择有效的终端类型。');
   if (typeof message.cwd !== 'string') throw new Error('请输入工作目录。');
   const directory = message.cwd.trim().replace(/^"([^"]+)"$/, '$1') || homedir();
@@ -89,7 +87,7 @@ function startSession(message) {
   });
   const screen = new Terminal({
     ...size,
-    scrollback,
+    scrollback: windowsTerminalScrollback(message.shell),
     allowProposedApi: true,
     windowsPty: { backend: 'conpty' },
   });
@@ -150,7 +148,8 @@ function attach(socket, session) {
       id: session.id,
       cols: session.screen.cols,
       rows: session.screen.rows,
-      data: session.serialize.serialize({ scrollback }),
+      scrollback: session.screen.options.scrollback,
+      data: session.serialize.serialize({ scrollback: session.screen.options.scrollback }),
     });
     viewer.ready = true;
   });

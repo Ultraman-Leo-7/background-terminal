@@ -22,7 +22,7 @@
 
 启动器先查找已经运行的本机后台进程。找不到时，启动一个脱离启动窗口的 Node.js 进程。它使用 [node-pty](https://github.com/microsoft/node-pty) 连接 Windows 的 ConPTY 伪终端，为每个会话运行真正的 PowerShell 或 CMD。Python 的输入提示、输出、颜色、方向键、管道和重定向由终端及 shell 正常处理。
 
-浏览器里的 [xterm.js](https://xtermjs.org/) 通过本机 WebSocket 接收终端输出，并把键盘输入传回会话。后台持续更新终端画面与最近 5,000 行回滚记录。重新打开时，后台先恢复画面，然后继续推送新输出。同一个会话以最近打开它的窗口为当前操作窗口。
+浏览器里的 [xterm.js](https://xtermjs.org/) 通过本机 WebSocket 接收终端输出，并把键盘输入传回会话。后台持续更新终端画面和回滚记录。新会话会读取 Windows Terminal 中同一终端类型的历史记录行数，或继承其通用设置。没有可用设置时使用 Windows Terminal 的默认值 9,001 行。重新打开时，后台先恢复画面，然后继续推送新输出。同一个会话以最近打开它的窗口为当前操作窗口。
 
 连接仅监听本机 127.0.0.1，浏览器通过启动器生成的随机凭证连接。后台数据目录是 %LOCALAPPDATA%\BackgroundTerminal，里面只有连接信息和后台诊断日志。终端历史保存在后台进程的内存里。要长期留档，可用 shell 的输出重定向或让 Python 脚本写日志。Windows 休眠时任务会暂停。系统注销、关机或后台进程退出时，会话结束。
 

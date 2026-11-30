@@ -11,7 +11,7 @@ const term = new Terminal({
   fontFamily: 'Consolas, "Microsoft YaHei Mono", "Microsoft YaHei UI", monospace',
   fontSize: 15,
   lineHeight: 1.24,
-  scrollback: 5000,
+  scrollback: 0,
   disableStdin: true,
   windowsPty: { backend: 'conpty' },
   theme: {
@@ -171,6 +171,7 @@ function receive({ data }) {
   switch (message.type) {
     case 'snapshot': {
       const version = viewVersion;
+      term.options.scrollback = message.scrollback;
       term.resize(message.cols, message.rows);
       term.write('\x1bc' + message.data, () => {
         if (version !== viewVersion) return;

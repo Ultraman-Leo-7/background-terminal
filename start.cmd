@@ -13,14 +13,19 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-if not exist node_modules\.background-terminal-ready (
-    call npm.cmd install --no-audit --no-fund
-    if errorlevel 1 (
-        pause
-        exit /b 1
-    )
-    type nul > node_modules\.background-terminal-ready
+if not exist node_modules\.background-terminal-ready goto install
+node -e "for (const name of Object.keys(require('./package.json').dependencies)) require.resolve(name)" >nul 2>&1
+if not errorlevel 1 goto launch
+
+:install
+call npm.cmd install --no-audit --no-fund
+if errorlevel 1 (
+    pause
+    exit /b 1
 )
+type nul > node_modules\.background-terminal-ready
+
+:launch
 node launch.mjs
 if errorlevel 1 (
     pause

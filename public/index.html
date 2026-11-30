@@ -18,6 +18,12 @@
         <h1>后台终端</h1>
         <p id="connection" role="status">正在连接</p>
       </div>
+      <details class="more" id="more">
+        <summary>更多</summary>
+        <div class="more-actions">
+          <button id="open-shutdown" class="action" type="button" disabled>完全退出后台</button>
+        </div>
+      </details>
     </header>
 
     <form id="new-session">
@@ -52,10 +58,21 @@
       <div id="terminal" aria-label="终端" hidden></div>
       <div class="empty" id="empty">
         <span class="empty-icon" aria-hidden="true">&gt;_</span>
-        <h2>打开一个终端会话</h2>
-        <p>指定工作目录后新建会话，在终端里输入命令。</p>
+        <h2 id="empty-title">打开一个终端会话</h2>
+        <p id="empty-help">指定工作目录后新建会话，在终端里输入命令。</p>
       </div>
     </div>
   </main>
+
+  <dialog id="shutdown-dialog" aria-labelledby="shutdown-title" aria-describedby="shutdown-detail">
+    <form method="dialog">
+      <h2 id="shutdown-title">完全退出后台？</h2>
+      <p id="shutdown-detail"></p>
+      <div class="dialog-actions">
+        <button class="action" value="cancel" autofocus>取消</button>
+        <button class="danger" value="exit">退出后台</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

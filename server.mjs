@@ -34,6 +34,8 @@ const assets = new Map([
 ].map(([url, [type, file]]) => [url, [type, readFileSync(file)]]));
 
 let origin;
+let shuttingDown = false;
+let shutdownTimer;
 const sockets = new WebSocketServer({
   noServer: true,
   maxPayload: 1024 * 1024,
@@ -120,6 +122,7 @@ function startSession(message) {
     session.exitCode = exitCode;
     session.stopping = false;
     publishSessions();
+    finishWhenSessionsEnd();
   });
   publishSessions();
   return session;
@@ -155,8 +158,58 @@ function attach(socket, session) {
   });
 }
 
+function stopSession(session) {
+  if (session.exitCode !== null || session.stopping) return;
+  session.stopping = true;
+  try {
+    session.terminal.kill();
+  } catch (error) {
+    session.stopping = false;
+    throw error;
+  }
+}
+
+function finishShutdown() {
+  clearTimeout(shutdownTimer);
+  shutdownTimer = undefined;
+  const exitTimer = setTimeout(() => process.exit(), 1000);
+  for (const client of sockets.clients) {
+    send(client, { type: 'shutdown' });
+    client.close(4001);
+  }
+  sockets.close(() => {
+    clearTimeout(exitTimer);
+    process.exit();
+  });
+}
+
+function finishWhenSessionsEnd() {
+  if (shutdownTimer && Array.from(sessions.values()).every(({ exitCode }) => exitCode !== null)) {
+    finishShutdown();
+  }
+}
+
+function shutdown() {
+  shuttingDown = true;
+  server.close();
+  for (const client of sockets.clients) send(client, { type: 'shutting-down' });
+  shutdownTimer = setTimeout(finishShutdown, 7000);
+  for (const session of sessions.values()) {
+    try {
+      stopSession(session);
+    } catch (error) {
+      console.error('Could not stop session ' + session.id, error);
+    }
+  }
+  finishWhenSessionsEnd();
+}
+
 function handle(socket, message) {
+  if (shuttingDown) return;
   switch (message.type) {
+    case 'shutdown':
+      shutdown();
+      return;
     case 'create': {
       const session = startSession(message);
       send(socket, { type: 'created', id: session.id });
@@ -192,8 +245,7 @@ function handle(socket, message) {
     session.screen.resize(size.cols, size.rows);
   }
   if (message.type === 'stop') {
-    session.terminal.kill();
-    session.stopping = true;
+    stopSession(session);
     publishSessions();
   }
 }
@@ -223,7 +275,9 @@ const server = createServer((request, response) => {
     return;
   }
   if (request.url === '/health') {
-    response.writeHead(request.headers.authorization === 'Bearer ' + token ? 204 : 403).end();
+    response.writeHead(request.headers.authorization === 'Bearer ' + token ? 204 : 403, {
+      'Cache-Control': 'no-store',
+    }).end();
     return;
   }
   const asset = assets.get(request.url);
@@ -244,7 +298,7 @@ const server = createServer((request, response) => {
 
 server.on('upgrade', (request, socket, head) => {
   const offered = request.headers['sec-websocket-protocol']?.split(',').map((value) => value.trim());
-  if (request.url !== '/terminal' || !validHost(request) || request.headers.origin !== origin
+  if (shuttingDown || request.url !== '/terminal' || !validHost(request) || request.headers.origin !== origin
       || offered?.length !== 2 || offered[0] !== protocol || offered[1] !== token) {
     socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     return;

@@ -5,6 +5,7 @@ const directory = $('directory');
 const shell = $('shell');
 const list = $('session-list');
 const terminalElement = $('terminal');
+const shutdownDialog = $('shutdown-dialog');
 const token = location.hash.slice(1);
 const shellNames = { powershell: 'PowerShell', cmd: 'CMD' };
 const term = new Terminal({
@@ -25,6 +26,8 @@ const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 
 let socket;
+let lifecycle = 'active';
+let reconnectAttempts = 0;
 let sessions = [];
 let selected = null;
 let ready = false;
@@ -36,7 +39,7 @@ directory.value = localStorage.getItem('directory') ?? '';
 shell.value = localStorage.getItem('shell') ?? 'powershell';
 
 function connected() {
-  return socket?.readyState === WebSocket.OPEN;
+  return lifecycle === 'active' && socket?.readyState === WebSocket.OPEN;
 }
 
 function send(type, details = {}) {
@@ -60,6 +63,7 @@ function folderName(path) {
 
 function render() {
   $('create').disabled = !connected() || creating;
+  $('open-shutdown').disabled = !connected();
   list.replaceChildren();
   for (const session of sessions) {
     const item = document.createElement('li');
@@ -143,6 +147,20 @@ function resizeTerminal() {
 
 function receive({ data }) {
   const message = JSON.parse(data);
+  if (message.type === 'shutting-down') {
+    lifecycle = 'stopping';
+    closeShutdownMenu();
+    pauseInput();
+    connectionStatus('正在退出后台');
+    showNotice('正在关闭会话，请稍候。');
+    render();
+    return;
+  }
+  if (message.type === 'shutdown') {
+    showDisconnected('后台已退出');
+    return;
+  }
+  if (lifecycle !== 'active') return;
   switch (message.type) {
     case 'sessions': {
       sessions = message.sessions;
@@ -199,25 +217,73 @@ function connectionStatus(text, active = false) {
   status.dataset.connected = String(active);
 }
 
+function closeShutdownMenu() {
+  if (shutdownDialog.open) shutdownDialog.close('cancel');
+  $('more').open = false;
+}
+
+function pauseInput() {
+  viewVersion++;
+  creating = false;
+  previousSize = '';
+  setReady(false);
+}
+
+function showDisconnected(message) {
+  lifecycle = 'stopped';
+  closeShutdownMenu();
+  sessions = [];
+  selectSession(null, false);
+  connectionStatus(message);
+  $('empty-title').textContent = '双击 start.cmd 重新打开。';
+  $('empty-help').hidden = true;
+}
+
+async function reconnect() {
+  while (reconnectAttempts < 5) {
+    reconnectAttempts++;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      const response = await fetch('/health', {
+        headers: { Authorization: 'Bearer ' + token },
+        signal: AbortSignal.timeout(1000),
+      });
+      if (response.status === 204) {
+        connect();
+        return;
+      }
+      if (response.status === 403) {
+        showDisconnected('这个页面已失效');
+        return;
+      }
+    } catch {
+      // The local service may still be temporarily unreachable.
+    }
+  }
+  showDisconnected('后台未连接');
+}
+
 function connect() {
   socket = new WebSocket('ws://' + location.host + '/terminal', ['background-terminal', token]);
   socket.addEventListener('open', () => {
+    reconnectAttempts = 0;
     connectionStatus('已连接到本机后台', true);
     showNotice();
     if (selected) send('attach', { id: selected });
     render();
   });
   socket.addEventListener('message', receive);
-  socket.addEventListener('close', () => {
+  socket.addEventListener('close', (event) => {
+    if (lifecycle === 'stopped') return;
+    if (lifecycle === 'stopping' || event.code === 4001) {
+      showDisconnected('后台已退出');
+      return;
+    }
+    closeShutdownMenu();
+    pauseInput();
     connectionStatus('连接断开，正在重连');
-    viewVersion++;
-    creating = false;
-    previousSize = '';
-    setReady(false);
-    if (opened) term.reset();
     render();
-    showNotice('如果后台已退出，请重新双击 start.cmd。');
-    setTimeout(connect, 1500);
+    reconnect();
   });
 }
 
@@ -233,6 +299,22 @@ $('new-session').addEventListener('submit', (event) => {
     cols: term.cols,
     rows: term.rows,
   });
+});
+
+$('open-shutdown').addEventListener('click', () => {
+  if (!connected()) return;
+  const count = sessions.filter(({ exitCode }) => exitCode === null).length;
+  $('shutdown-detail').textContent = count
+    ? '还有 ' + count + ' 个会话开着。退出会关闭所有会话，并停止其中正在运行的任务。'
+    : '退出会清除当前的会话列表和终端输出。';
+  shutdownDialog.returnValue = '';
+  $('more').open = false;
+  shutdownDialog.showModal();
+});
+
+shutdownDialog.addEventListener('close', () => {
+  if (shutdownDialog.returnValue === 'exit') send('shutdown');
+  else if (connected()) $('more').querySelector('summary').focus();
 });
 
 $('stop').addEventListener('click', () => {

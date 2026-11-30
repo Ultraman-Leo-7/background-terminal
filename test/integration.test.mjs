@@ -15,12 +15,23 @@ const project = join(import.meta.dirname, '..');
 const exec = promisify(execFile);
 
 async function waitFor(probe, description) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 180; attempt++) {
     const value = probe();
     if (value) return value;
     await delay(50);
   }
   assert.fail('Timed out waiting for ' + description);
+}
+
+function isRunning(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
 }
 
 async function unusedPort() {
@@ -51,7 +62,7 @@ async function connect(origin, token) {
   };
 }
 
-test('the detached Windows terminal keeps running and accepts input after reconnect', {
+test('Windows sessions survive reconnect and end when the background service exits', {
   skip: process.platform !== 'win32',
   timeout: 25000,
 }, async (t) => {
@@ -71,10 +82,14 @@ test('the detached Windows terminal keeps running and accepts input after reconn
   let pid;
   let first;
   let second;
+  let observer;
+  let taskPid;
   t.after(async () => {
     await first?.close();
     await second?.close();
-    if (pid) process.kill(pid);
+    await observer?.close();
+    if (isRunning(pid)) process.kill(pid);
+    if (isRunning(taskPid)) process.kill(taskPid);
     for (const file of [connectionFile, logFile]) {
       for (let attempt = 0; attempt < 30; attempt++) {
         try {
@@ -146,4 +161,42 @@ test('the detached Windows terminal keeps running and accepts input after reconn
   second.send('input', { id, data: 'exit\r' });
   await waitFor(() => second.messages.some(({ sessions }) =>
     sessions?.some((session) => session.id === id && session.exitCode === 0)), 'shell exit');
+
+  second.send('create', { cwd: directory, shell: 'cmd', cols: 100, rows: 28 });
+  const running = await waitFor(() => second.messages.find((message) =>
+    message.type === 'created' && message.id !== id), 'a new session');
+  second.send('attach', { id: running.id });
+  await waitFor(() => second.messages.find((message) =>
+    message.type === 'snapshot' && message.id === running.id), 'the new session snapshot');
+  const newOutput = () => second.messages.filter((message) => message.id === running.id)
+    .map(({ data }) => data ?? '').join('');
+  await waitFor(() => newOutput().includes('>'), 'the new session prompt');
+  second.send('input', {
+    id: running.id,
+    data: 'node -e "console.log(\'CHILD_\'+\'PID:\'+process.pid);setInterval(()=>{},60000)"\r',
+  });
+  const task = await waitFor(() => newOutput().match(/CHILD_PID:(\d+)/), 'running child process');
+  taskPid = Number(task[1]);
+  assert.ok(isRunning(taskPid));
+
+  observer = await connect(origin, token);
+  observer.send('shutdown');
+  for (const viewer of [second, observer]) {
+    await waitFor(() => viewer.messages.some(({ type }) => type === 'shutdown'), 'shutdown notification');
+  }
+  await waitFor(() => !isRunning(pid), 'background process exit');
+  await waitFor(() => !isRunning(taskPid), 'terminal child process exit');
+  taskPid = undefined;
+  pid = undefined;
+
+  const restarted = await exec(process.execPath, [launcher, '--url'], { env, windowsHide: true });
+  const newState = JSON.parse(readFileSync(connectionFile, 'utf8'));
+  pid = newState.pid;
+  assert.notEqual(restarted.stdout, stdout);
+  const stalePage = await fetch(origin + '/health', { headers: { Authorization: 'Bearer ' + token } });
+  assert.equal(stalePage.status, 403);
+  observer = await connect(origin, newState.token);
+  observer.send('shutdown');
+  await waitFor(() => !isRunning(pid), 'empty background process exit');
+  pid = undefined;
 });
